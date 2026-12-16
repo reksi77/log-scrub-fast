@@ -21,16 +21,19 @@
 // brief orders the passes.
 import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
 
-const isLetter = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
-const isWord = (c) =>
-  (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
-// [A-Za-z0-9._%+-]
-const isLocal = (c) => isWord(c) || c === 46 || c === 37 || c === 43 || c === 45;
-// [A-Za-z0-9.-]
-const isDomain = (c) =>
-  (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 46 || c === 45;
-// [A-Za-z0-9_-]
-const isKeyChar = (c) => isWord(c) || c === 45;
+// Character-class flags, one byte per code unit:
+//   1 = letter [A-Za-z]          2 = email local [A-Za-z0-9._%+-]
+//   4 = email domain [A-Za-z0-9.-]   8 = key suffix [A-Za-z0-9_-]
+const FLAGS = new Uint8Array(256);
+for (let c = 0; c < 256; c++) {
+  const letter = (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+  const digit = c >= 48 && c <= 57;
+  const word = letter || digit || c === 95;
+  if (letter) FLAGS[c] |= 1;
+  if (word || c === 46 || c === 37 || c === 43 || c === 45) FLAGS[c] |= 2;
+  if (letter || digit || c === 46 || c === 45) FLAGS[c] |= 4;
+  if (word || c === 45) FLAGS[c] |= 8;
+}
 
 // Intervals [start, end) of every key match, in order. Scanning '_' anchors
 // left to right visits candidate starts in order (a key's '_' sits 2 or 3
@@ -51,7 +54,7 @@ function findKeys(s) {
     }
     if (start >= 0) {
       let j = i + 1;
-      while (j < n && isKeyChar(s.charCodeAt(j))) j++;
+      while (j < n && FLAGS[s.charCodeAt(j)] & 8) j++;
       if (j - i - 1 >= 12) {
         iv.push(start, j);
         i = s.indexOf('_', j);
@@ -87,18 +90,20 @@ function findEmails(s, keys) {
     let lo = resume;
     if (ki > 0 && keys[ki - 1] > lo) lo = keys[ki - 1]; // ']' wall
     let ls = at;
-    while (ls > lo && isLocal(s.charCodeAt(ls - 1))) ls--;
+    while (ls > lo && FLAGS[s.charCodeAt(ls - 1)] & 2) ls--;
     if (ls < at) {
       const hi = ki < keys.length && keys[ki] > at ? keys[ki] : n; // '[' wall
       let de = at + 1;
       let lastDot = -1;
-      while (de < hi && isDomain(s.charCodeAt(de))) {
+      while (de < hi) {
+        const c = s.charCodeAt(de);
+        if (!(FLAGS[c] & 4)) break;
         if (
-          s.charCodeAt(de) === 46 &&
+          c === 46 &&
           de >= at + 2 &&
           de + 2 < hi &&
-          isLetter(s.charCodeAt(de + 1)) &&
-          isLetter(s.charCodeAt(de + 2))
+          FLAGS[s.charCodeAt(de + 1)] & 1 &&
+          FLAGS[s.charCodeAt(de + 2)] & 1
         ) {
           lastDot = de;
         }
@@ -106,7 +111,7 @@ function findEmails(s, keys) {
       }
       if (lastDot >= 0) {
         let end = lastDot + 1;
-        while (end < hi && isLetter(s.charCodeAt(end))) end++;
+        while (end < hi && FLAGS[s.charCodeAt(end)] & 1) end++;
         iv.push(ls, end);
         resume = end;
         at = s.indexOf('@', end);
@@ -151,9 +156,11 @@ function applyKeysAndEmails(s, keys, emails) {
 
 const CARD = /\b\d{4}[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b/g;
 
-const name = readdirSync('/input')[0];
-const text = readFileSync('/input/' + name, 'latin1');
+const inDir = process.env.MAKEFUN_INPUT_DIR || '/input';
+const outDir = process.env.MAKEFUN_OUTPUT_DIR || '/output';
+const name = readdirSync(inDir)[0];
+const text = readFileSync(inDir + '/' + name).toString('latin1');
 const keys = findKeys(text);
 const emails = findEmails(text, keys);
 const scrubbed = applyKeysAndEmails(text, keys, emails).replace(CARD, '[CARD]');
-writeFileSync('/output/' + name.replace(/\.in$/, '.out'), scrubbed, 'latin1');
+writeFileSync(outDir + '/' + name.replace(/\.in$/, '.out'), scrubbed, 'latin1');

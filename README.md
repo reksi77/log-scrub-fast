@@ -30,14 +30,18 @@ newline, and non-ASCII text all pass through untouched.
   non-word characters just like the non-ASCII characters they encode, so
   matching on bytes gives byte-for-byte the same result as matching on the
   decoded UTF-8 text — without paying for UTF-8 decoding or re-encoding.
-- The patterns are written in the cheapest equivalent form for V8's regex
-  engine (`[-\w]` instead of spelling out the same class, `[sp]k|mfk`
-  instead of three alternatives, the card pattern unrolled instead of a
-  repeated group).
-- A pass is skipped when its anchor character (`_` for keys, `@` for
-  emails) is absent; the anchor search stops at the first hit, so the check
-  costs almost nothing when the pass does run.
-- One synchronous read, three native regex passes, one synchronous write;
+- Keys and emails are found by anchor scans (`indexOf('_')` /
+  `indexOf('@')`) instead of regex passes: the email pattern tries a greedy
+  local part at almost every position and is by far the slowest of the three
+  passes, while the anchors are rare and `indexOf` skips to them natively.
+  Key intervals act as walls for the email scan, which reproduces the
+  brief's pass order exactly (a key inside an email kills the email).
+- Cards keep the native regex, unrolled instead of a repeated group,
+  applied to the text after keys and emails are replaced — so an email
+  directly followed by a card still yields `[EMAIL][CARD]`.
+- Character classes are a 256-entry flag table, so the anchor scans test a
+  byte with one lookup instead of a chain of range comparisons.
+- One synchronous read, one join, one regex pass, one synchronous write;
   a single `node:fs` import and no other startup work.
 
 ## License
